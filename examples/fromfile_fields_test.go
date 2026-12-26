@@ -18,7 +18,7 @@ func ExampleCut_fromFile_fields() {
 		return
 	}
 	output, _ := testable.Test(
-		command.Cut(command.CutDelimiter(":"), command.CutFields(2)),
+		command.Cut(command.CutDelimiter(":"), command.CutFields("2")),
 		run.Input(data),
 	)
 	fmt.Print(output)

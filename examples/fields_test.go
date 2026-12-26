@@ -11,7 +11,7 @@ import (
 func ExampleCut_fields() {
 	// echo "one:two:three:four" | cut -d: -f2
 	output, _ := testable.Test(
-		command.Cut(command.CutDelimiter(":"), command.CutFields(2)),
+		command.Cut(command.CutDelimiter(":"), command.CutFields("2")),
 		"one:two:three:four\n",
 	)
 	fmt.Print(output)

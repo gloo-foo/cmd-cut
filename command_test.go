@@ -1,174 +1,87 @@
 package command_test
 
 import (
-	"slices"
+	"errors"
+	"strings"
 	"testing"
 
-	gloo "github.com/gloo-foo/framework"
 	"github.com/gloo-foo/testable"
 	"github.com/gloo-foo/testable/run"
 
 	command "github.com/gloo-foo/cmd-cut"
 )
 
-// lines executes cmd over input and returns the split output lines.
-func lines(t *testing.T, cmd gloo.Command[[]byte, []byte], input string) []string {
-	t.Helper()
-	got, err := testable.TestLines(cmd, run.Input(input))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestCut(t *testing.T) {
+	for _, tt := range []struct {
+		wantErr error
+		name    string
+		input   run.Input
+		want    string
+		options []command.Option
+	}{
+		{name: "C1 fields", options: []command.Option{command.CutDelimiter(":"), command.CutFields("2")}, input: "a:b:c\nx\n\n:\n", want: "b\nx\n\n\n"},
+		{name: "C1 bytes", options: []command.Option{command.CutBytes("1-2")}, input: "\xc3\xa9a\nx\n\n", want: "\xc3\xa9\nx\n\n"},
+		{name: "C1 characters", options: []command.Option{command.CutChars("2")}, input: "\xc3\xa9ab\nx\n\n", want: "a\n\n\n"},
+		{name: "C1 one character in the line", options: []command.Option{command.CutChars("2-")}, input: "x\n", want: "\n"},
+		{name: "C1 one byte in the line", options: []command.Option{command.CutBytes("2-")}, input: "x\n", want: "\n"},
+		{name: "C1 the last kind", options: []command.Option{command.CutFields("1"), command.CutBytes("3")}, input: "a:b:c\nx\n\n:\n", want: "b\n\n\n\n"},
+		{name: "C1 fields after bytes", options: []command.Option{command.CutBytes("3"), command.CutDelimiter(":"), command.CutFields("1")}, input: "a:b:c\nx\n\n:\n", want: "a\nx\n\n\n"},
+		{name: "C2 positions", options: []command.Option{command.CutBytes("1,3")}, input: "abcdef\n", want: "ac\n"},
+		{name: "C2 a space", options: []command.Option{command.CutBytes("1 3")}, input: "abcdef\n", want: "ac\n"},
+		{name: "C2 a range", options: []command.Option{command.CutBytes("2-4")}, input: "abcdef\n", want: "bcd\n"},
+		{name: "C2 a range of one", options: []command.Option{command.CutBytes("2-2")}, input: "abcdef\n", want: "b\n"},
+		{name: "C2 an open end", options: []command.Option{command.CutBytes("5-")}, input: "abcdef\n", want: "ef\n"},
+		{name: "C2 an open start", options: []command.Option{command.CutBytes("-2")}, input: "abcdef\n", want: "ab\n"},
+		{name: "C2 leading zeros", options: []command.Option{command.CutBytes("02")}, input: "abcdef\n", want: "b\n"},
+		{name: "C3 the order of the line", options: []command.Option{command.CutBytes("4,2")}, input: "abcdef\n", want: "bd\n"},
+		{name: "C3 overlapping ranges", options: []command.Option{command.CutBytes("1-3,2-4")}, input: "abcdef\n", want: "abcd\n"},
+		{name: "C4 the default delimiter", options: []command.Option{command.CutFields("1,3")}, input: "a\tb\tc\nd e\n", want: "a\tc\nd e\n"},
+		{name: "C4 a long delimiter", options: []command.Option{command.CutDelimiter(", "), command.CutFields("1,3")}, input: "a, b, c\n", want: "a, c\n"},
+		{name: "C4 an empty delimiter", options: []command.Option{command.CutDelimiter(""), command.CutFields("2")}, input: "a\x00b\x00c\nab\n", want: "b\nab\n"},
+		{name: "C4 no selected field", options: []command.Option{command.CutDelimiter(":"), command.CutFields("9")}, input: "a:b:c\nx\n\n:\n", want: "\nx\n\n\n"},
+		{name: "C5 no delimiter", options: []command.Option{command.CutDelimiter(";"), command.CutFields("2")}, input: "a:b:c\nx\n\n:\n", want: "a:b:c\nx\n\n:\n"},
+		{name: "C6 other fields", options: []command.Option{command.CutDelimiter(":"), command.CutFields("2"), command.CutComplement}, input: "a:b:c\nx\n\n:\n", want: "a:c\nx\n\n\n"},
+		{name: "C6 other bytes", options: []command.Option{command.CutBytes("2-3,5"), command.CutComplement}, input: "abcdef\n", want: "adf\n"},
+		{name: "C6 the default", options: []command.Option{command.CutBytes("2"), command.CutComplement, command.CutNoComplement}, input: "abcdef\n", want: "b\n"},
+		{name: "C7 no list", input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 an empty list", options: []command.Option{command.CutFields("")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"0\"", options: []command.Option{command.CutFields("0")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"3-1\"", options: []command.Option{command.CutFields("3-1")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"-\"", options: []command.Option{command.CutFields("-")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"1,,2\"", options: []command.Option{command.CutFields("1,,2")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"1,\"", options: []command.Option{command.CutFields("1,")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"x\"", options: []command.Option{command.CutFields("x")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"+1\"", options: []command.Option{command.CutFields("+1")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"1-2-3\"", options: []command.Option{command.CutFields("1-2-3")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"1--2\"", options: []command.Option{command.CutFields("1--2")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"1-x\"", options: []command.Option{command.CutFields("1-x")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 the list \"99999999999999999999\"", options: []command.Option{command.CutFields("99999999999999999999")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 a position above the largest int", options: []command.Option{command.CutFields("9223372036854775808")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C8 invalid bytes", options: []command.Option{command.CutChars("2-3")}, input: "a\xffb\xfe\n", want: "\xffb\n"},
+		{name: "no input", options: []command.Option{command.CutBytes("1")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := testable.Test(command.Cut(tt.options...), tt.input)
+			if !errors.Is(err, tt.wantErr) || got != tt.want {
+				t.Errorf("got %q, %v, want %q, %v", got, err, tt.want, tt.wantErr)
+			}
+		})
 	}
-	return got
 }
 
-// assertLines fails unless got equals want.
-func assertLines(t *testing.T, got, want []string) {
-	t.Helper()
-	if !slices.Equal(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-}
-
-// ==============================================================================
-// Field selection (-f / -d)
-// ==============================================================================
-
-func TestCut_Fields_Basic(t *testing.T) {
-	got := lines(t, command.Cut(command.CutDelimiter(","), command.CutFields(1, 3)), "a,b,c\nd,e,f\n")
-	assertLines(t, got, []string{"a,c", "d,f"})
-}
-
-func TestCut_Fields_DefaultTabDelimiter(t *testing.T) {
-	// With no -d, fields split on tab.
-	got := lines(t, command.Cut(command.CutFields(2)), "one\ttwo\tthree\n")
-	assertLines(t, got, []string{"two"})
-}
-
-func TestCut_Fields_SelectedInInputOrderNotRequestOrder(t *testing.T) {
-	// cut(1) emits fields in input order regardless of the order requested:
-	// `-f3,1` yields field 1 then field 3, NOT field 3 then field 1.
-	got := lines(t, command.Cut(command.CutDelimiter(","), command.CutFields(3, 1)), "a,b,c\n")
-	assertLines(t, got, []string{"a,c"})
-}
-
-func TestCut_Fields_MissingFieldsOmitted(t *testing.T) {
-	// Requesting only an out-of-range field yields an empty line.
-	got := lines(t, command.Cut(command.CutDelimiter(","), command.CutFields(5)), "a,b,c\n")
-	assertLines(t, got, []string{""})
-}
-
-func TestCut_Fields_NoDelimiterPassesLineThrough(t *testing.T) {
-	got := lines(t, command.Cut(command.CutDelimiter(","), command.CutFields(1)), "no-comma-here\n")
-	assertLines(t, got, []string{"no-comma-here"})
-}
-
-func TestCut_Fields_NoFieldsRequestedPassesThrough(t *testing.T) {
-	got := lines(t, command.Cut(command.CutDelimiter(",")), "a,b,c\n")
-	assertLines(t, got, []string{"a,b,c"})
-}
-
-func TestCut_Fields_EmptyInputYieldsNoLines(t *testing.T) {
-	got := lines(t, command.Cut(command.CutDelimiter(","), command.CutFields(1)), "")
-	assertLines(t, got, nil)
-}
-
-func TestCut_Fields_OpenEndedRangeViaMultiple(t *testing.T) {
-	// Selecting fields 2 and 3 explicitly keeps the trailing fields in order.
-	got := lines(t, command.Cut(command.CutDelimiter(","), command.CutFields(2, 3, 4)), "a,b,c,d\n")
-	assertLines(t, got, []string{"b,c,d"})
-}
-
-// ==============================================================================
-// Byte selection (-b)
-// ==============================================================================
-
-func TestCut_Bytes_Range(t *testing.T) {
-	got := lines(t, command.Cut(command.CutBytes("1-3")), "abcdef\n")
-	assertLines(t, got, []string{"abc"})
-}
-
-func TestCut_Bytes_DiscretePositions(t *testing.T) {
-	got := lines(t, command.Cut(command.CutBytes("1,3,5")), "abcdef\n")
-	assertLines(t, got, []string{"ace"})
-}
-
-func TestCut_Bytes_MixedRangeAndPosition(t *testing.T) {
-	got := lines(t, command.Cut(command.CutBytes("1-3,5")), "abcdef\n")
-	assertLines(t, got, []string{"abce"})
-}
-
-func TestCut_Bytes_OpenEndedToEnd(t *testing.T) {
-	// "2-" selects byte 2 through the end of the line.
-	got := lines(t, command.Cut(command.CutBytes("2-")), "abcdef\n")
-	assertLines(t, got, []string{"bcdef"})
-}
-
-func TestCut_Bytes_OpenEndedFromStart(t *testing.T) {
-	// "-3" selects bytes 1 through 3.
-	got := lines(t, command.Cut(command.CutBytes("-3")), "abcdef\n")
-	assertLines(t, got, []string{"abc"})
-}
-
-func TestCut_Bytes_InvalidPartsSkipped(t *testing.T) {
-	// A non-numeric position part is ignored; "x" drops out, "2" remains.
-	got := lines(t, command.Cut(command.CutBytes("x,2")), "abcdef\n")
-	assertLines(t, got, []string{"b"})
-}
-
-func TestCut_Bytes_InvalidRangeBoundsSkipped(t *testing.T) {
-	// Both an invalid low bound and an invalid high bound drop the whole part.
-	got := lines(t, command.Cut(command.CutBytes("x-3,2-y,4")), "abcdef\n")
-	assertLines(t, got, []string{"d"})
-}
-
-func TestCut_Bytes_AllInvalidSelectsNothing(t *testing.T) {
-	// A non-empty spec whose every part is invalid selects no positions and so
-	// yields an empty line (distinct from an unset spec, which passes through).
-	got := lines(t, command.Cut(command.CutBytes("x")), "abcdef\n")
-	assertLines(t, got, []string{""})
-}
-
-// ==============================================================================
-// Character selection (-c)
-// ==============================================================================
-
-func TestCut_Chars_Range(t *testing.T) {
-	got := lines(t, command.Cut(command.CutChars("1-3")), "abcdef\n")
-	assertLines(t, got, []string{"abc"})
-}
-
-func TestCut_Chars_Unicode(t *testing.T) {
-	// Each Japanese character is 3 bytes but 1 rune; -c counts runes.
-	got := lines(t, command.Cut(command.CutChars("1-2")), "日本語\n")
-	assertLines(t, got, []string{"日本"})
-}
-
-func TestCut_Chars_OpenEndedToEnd(t *testing.T) {
-	got := lines(t, command.Cut(command.CutChars("2-")), "日本語\n")
-	assertLines(t, got, []string{"本語"})
-}
-
-// ==============================================================================
-// Complement (--complement)
-// ==============================================================================
-
-func TestCut_Complement_Fields(t *testing.T) {
-	got := lines(t, command.Cut(command.CutDelimiter(","), command.CutFields(2), command.CutComplement), "a,b,c\n")
-	assertLines(t, got, []string{"a,c"})
-}
-
-func TestCut_Complement_Bytes(t *testing.T) {
-	got := lines(t, command.Cut(command.CutBytes("2,4"), command.CutComplement), "abcdef\n")
-	assertLines(t, got, []string{"acef"})
-}
-
-func TestCut_Complement_Chars(t *testing.T) {
-	got := lines(t, command.Cut(command.CutChars("1,3"), command.CutComplement), "abcde\n")
-	assertLines(t, got, []string{"bde"})
-}
-
-func TestCut_Complement_NoComplementDefault(t *testing.T) {
-	// The explicit NoComplement form behaves like the default.
-	got := lines(t, command.Cut(command.CutBytes("1,2"), command.CutNoComplement), "abcdef\n")
-	assertLines(t, got, []string{"ab"})
+func FuzzCut(f *testing.F) {
+	f.Add("1,3-", "a:b:c")
+	f.Fuzz(func(t *testing.T, list, line string) {
+		if strings.Contains(line, "\n") {
+			return
+		}
+		kept, err := testable.Test(command.Cut(command.CutBytes(list)), run.Input(line+"\n"))
+		if err != nil {
+			return
+		}
+		others, err := testable.Test(command.Cut(command.CutBytes(list), command.CutComplement), run.Input(line+"\n"))
+		if err != nil || len(kept)+len(others) != len(line)+2 {
+			t.Errorf("list %q divides %q into %q and %q, %v", list, line, kept, others, err)
+		}
+	})
 }

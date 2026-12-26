@@ -24,7 +24,7 @@ func assertLines(t *testing.T, got, want []string) {
 
 func TestAlias_FieldsWithDelimiter(t *testing.T) {
 	// Delimiter (-d) plus Fields (-f): select fields 1 and 3.
-	got, err := testable.TestLines(cut.Cut(cut.Delimiter(","), cut.Fields(1, 3)), "a,b,c\n")
+	got, err := testable.TestLines(cut.Cut(cut.Delimiter(","), cut.Fields("1,3")), "a,b,c\n")
 	if err != nil {
 		t.Fatal(err)
 	}
