@@ -55,6 +55,7 @@ func TestCut(t *testing.T) {
 		{name: "C7 the list \"1-2-3\"", options: []command.Option{command.CutFields("1-2-3")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
 		{name: "C7 the list \"1--2\"", options: []command.Option{command.CutFields("1--2")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
 		{name: "C7 the list \"1-x\"", options: []command.Option{command.CutFields("1-x")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
+		{name: "C7 a hexadecimal position", options: []command.Option{command.CutFields("1a")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
 		{name: "C7 the list \"99999999999999999999\"", options: []command.Option{command.CutFields("99999999999999999999")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
 		{name: "C7 a position above the largest int", options: []command.Option{command.CutFields("9223372036854775808")}, input: "a:b:c\nx\n\n:\n", wantErr: command.ErrList},
 		{name: "C8 invalid bytes", options: []command.Option{command.CutChars("2-3")}, input: "a\xffb\xfe\n", want: "\xffb\n"},
